@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}Сообщения{% endblock %}
+{% block content %}
+<style>
+  .messenger { display:grid; grid-template-columns:320px 1fr; gap:12px; height:calc(100vh - 110px); min-height:420px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; display:flex; flex-direction:column; }
+  .panel h2 { margin:0; padding:12px 14px; font-size:16px; border-bottom:1px solid var(--line); }
+  .dialogs-list { overflow-y:auto; flex:1; }
+  .dialog { display:flex; align-items:center; gap:8px; padding:10px 14px; text-decoration:none; color:inherit; border-bottom:1px solid var(--line); }
+  .dialog:hover, .dialog.active { background:var(--peer); }
+  .dialog .info { flex:1; min-width:0; }
+  .dialog .name { font-weight:600; }
+  .dialog .preview { color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .empty { padding:24px; color:var(--muted); text-align:center; }
+  #history { flex:1; overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:8px; }
+  .bubble { max-width:75%; padding:8px 12px; border-radius:14px; word-wrap:break-word; white-space:pre-wrap; }
+  .bubble.peer { align-self:flex-start; background:var(--peer); border-bottom-left-radius:4px; }
+  .bubble.me { align-self:flex-end; background:var(--me); border-bottom-right-radius:4px; }
+  .bubble.unread { outline:2px solid var(--accent); }
+  .bubble .time { font-size:11px; color:var(--muted); text-align:right; margin-top:2px; }
+  .unread-divider { align-self:stretch; text-align:center; font-size:12px; color:var(--accent); border-top:1px dashed var(--accent); padding-top:2px; }
+  #load-more { align-self:center; background:none; border:1px solid var(--line); color:var(--text); border-radius:16px; padding:4px 14px; cursor:pointer; }
+  form.send { display:flex; flex-wrap:wrap; gap:8px; padding:10px; border-top:1px solid var(--line); }
+  form.send textarea { flex:1; min-width:0; resize:none; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
+  form.send button { padding:8px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  form.send button:disabled { opacity:.5; }
+  .form-meta { width:100%; display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
+  #send-error { color:var(--badge); }
+  .back { display:none; }
+  @media (max-width: 760px) {
+    .messenger { grid-template-columns:1fr; }
+    .messenger.has-peer .dialogs { display:none; }
+    .messenger:not(.has-peer) .chat { display:none; }
+    .back { display:inline; margin-right:8px; }
+  }
+</style>
+
+<div class="messenger {% if peer %}has-peer{% endif %}">
+  <aside class="panel dialogs">
+    <h2>Диалоги</h2>
+    <div class="dialogs-list">
+      {% for d in dialogs %}
+        <a class="dialog {% if peer and peer.id == d.peer.id %}active{% endif %}" href="/messages/{{ d.peer.id }}" data-peer="{{ d.peer.id }}">
+          <div class="info">
+            <div class="name">{{ d.peer.username }}</div>
+            <div class="preview">{% if d.last_message.sender_id == me.id %}Вы: {% endif %}{{ d.last_message.body }}</div>
+          </div>
+          {% if d.unread_count %}<span class="badge">{{ d.unread_count }}</span>{% endif %}
+        </a>
+      {% else %}
+        <div class="empty">Пока нет диалогов</div>
+      {% endfor %}
+    </div>
+  </aside>
+
+  <section class="panel chat"
+    {% if peer %}id="chat" data-peer="{{ peer.id }}" data-me="{{ me.id }}"
+      data-first-id="{{ messages[0].id if messages else 0 }}"
+      data-last-id="{{ messages[-1].id if messages else 0 }}"
+      data-has-more="{{ 1 if has_more else 0 }}"{% endif %}>
+    {% if peer %}
+      <h2><a class="back" href="/messages">←</a>{{ peer.username }}</h2>
+      <div id="history">
+        {% if has_more %}<button id="load-more" type="button">Загрузить ранее</button>{% endif %}
+        {% set ns = namespace(divider=False) %}
+        {% for m in messages %}
+          {% set is_unread = (not m.is_read) and m.recipient_id == me.id %}
+          {% if is_unread and not ns.divider %}
+            {% set ns.divider = True %}<div class="unread-divider">Непрочитанные</div>
+          {% endif %}
+          <div class="bubble {{ 'me' if m.sender_id == me.id else 'peer' }}{% if is_unread %} unread{% endif %}" data-id="{{ m.id }}">
+            <div class="text">{{ m.body }}</div>
+            <div class="time">{{ m.created_at.strftime('%d.%m %H:%M') }}</div>
+          </div>
+        {% endfor %}
+        {% if not messages %}<div class="empty" id="no-messages">Напишите первое сообщение</div>{% endif %}
+      </div>
+      <form class="send" id="send-form" autocomplete="off">
+        <textarea id="body" rows="2" maxlength="2000" placeholder="Сообщение (Ctrl+Enter — отправить)" required></textarea>
+        <button type="submit" id="send-btn">Отправить</button>
+        <div class="form-meta"><span id="send-error"></span><span><span id="char-count">0</span>/2000</span></div>
+      </form>
+    {% else %}
+      <div class="empty">Выберите диалог слева</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if peer %}
+<script>
+(function () {
+  const root = document.getElementById('chat');
+  const peerId = root.dataset.peer;
+  const meId = Number(root.dataset.me);
+  const box = document.getElementById('history');
+  const form = document.getElementById('send-form');
+  const ta = document.getElementById('body');
+  const btn = document.getElementById('send-btn');
+  const err = document.getElementById('send-error');
+  const counter = document.getElementById('char-count');
+  let more = document.getElementById('load-more');
+  let firstId = Number(root.dataset.firstId);
+  let lastId = Number(root.dataset.lastId);
+  const JSON_H = { Accept: 'application/json' };
+
+  const scrollBottom = () => { box.scrollTop = box.scrollHeight; };
+  const nearBottom = () => box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const fmt = iso => {
+    const d = new Date(iso);
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  };
+
+  function bubble(m) {
+    const d = document.createElement('div');
+    d.className = 'bubble ' + (m.sender_id === meId ? 'me' : 'peer');
+    d.dataset.id = m.id;
+    const t = document.createElement('div'); t.className = 'text'; t.textContent = m.body;
+    const tm = document.createElement('div'); tm.className = 'time'; tm.textContent = fmt(m.created_at);
+    d.append(t, tm);
+    return d;
+  }
+
+  function append(m) {
+    if (box.querySelector('[data-id="' + m.id + '"]')) return;
+    const stub = document.getElementById('no-messages'); if (stub) stub.remove();
+    box.appendChild(bubble(m));
+    lastId = Math.max(lastId, m.id);
+  }
+
+  function clearListBadge() {
+    const b = document.querySelector('.dialog[data-peer="' + peerId + '"] .badge');
+    if (b) b.remove();
+  }
+
+  async function markRead() {
+    try {
+      const r = await fetch('/messages/' + peerId + '/read', { method: 'POST', headers: JSON_H });
+      if (!r.ok) return;
+      const j = await r.json();
+      clearListBadge();
+      window.setNavUnread(j.unread_total);
+    } catch (_) {}
+  }
+
+  const errText = j => Array.isArray(j.detail) ? j.detail.map(x => x.msg).join('; ') : (j.detail || 'Ошибка');
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = ta.value.trim();
+    if (!body) { err.textContent = 'Сообщение не может быть пустым'; return; }
+    btn.disabled = true; err.textContent = '';
+    try {
+      const r = await fetch('/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...JSON_H },
+        body: JSON.stringify({ recipient_id: Number(peerId), body }),
+      });
+      const j = await r.json();
+      if (!r.ok) { err.textContent = errText(j); return; }
+      append(j); ta.value = ''; counter.textContent = '0'; scrollBottom();
+    } catch (_) { err.textContent = 'Не удалось отправить'; }
+    finally { btn.disabled = false; ta.focus(); }
+  });
+  ta.addEventListener('input', () => { counter.textContent = ta.value.length; });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+
+  if (more) more.addEventListener('click', async () => {
+    const r = await fetch('/messages/' + peerId + '?format=json&before_id=' + firstId, { headers: JSON_H });
+    if (!r.ok) return;
+    const j = await r.json();
+    const prevH = box.scrollHeight;
+    const frag = document.createDocumentFragment();
+    j.messages.forEach(m => frag.appendChild(bubble(m)));
+    box.insertBefore(frag, more.nextSibling);
+    if (j.messages.length) firstId = j.messages[0].id;
+    box.scrollTop += box.scrollHeight - prevH;
+    if (!j.has_more) { more.remove(); more = null; }
+  });
+
+  // Простой polling (без WebSocket)
+  setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const r = await fetch('/messages/' + peerId + '?format=json&after_id=' + lastId, { headers: JSON_H });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (!j.messages.length) return;
+      const stick = nearBottom();
+      j.messages.forEach(append);
+      if (stick) scrollBottom();
+      if (j.messages.some(m => m.sender_id !== meId)) markRead();
+    } catch (_) {}
+  }, 5000);
+
+  scrollBottom();
+  if (box.querySelector('.bubble.unread')) markRead();
+})();
+</script>
+{% endif %}
+{% endblock %}

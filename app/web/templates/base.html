@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Сообщения{% endblock %}</title>
+  <style>
+    :root { --bg:#f4f5f7; --card:#fff; --line:#e3e5e8; --text:#1d2129; --muted:#6b7280; --accent:#2563eb; --me:#dbeafe; --peer:#eef0f3; --badge:#ef4444; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#16181d; --card:#1f232a; --line:#2e333c; --text:#e6e8ec; --muted:#9aa3b0; --accent:#60a5fa; --me:#1e3a5f; --peer:#2a2f38; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+    nav { display:flex; gap:16px; align-items:center; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+    nav a { color:var(--text); text-decoration:none; font-weight:600; }
+    .badge { display:inline-block; min-width:20px; padding:0 6px; border-radius:10px; background:var(--badge); color:#fff; font-size:12px; line-height:20px; text-align:center; }
+    .badge[hidden] { display:none; }
+    main { max-width:1100px; margin:16px auto; padding:0 12px; }
+  </style>
+</head>
+<body>
+  {# Навбар — заглушка; бейдж встраивается модулем 17 через unread_total(user). #}
+  <nav>
+    <a href="/">Главная</a>
+    <a href="/messages">Сообщения <span id="nav-unread" class="badge" {% if not unread_total %}hidden{% endif %}>{{ unread_total }}</span></a>
+  </nav>
+  <main>{% block content %}{% endblock %}</main>
+  <script>
+    window.setNavUnread = function (n) {
+      const el = document.getElementById('nav-unread');
+      if (!el) return;
+      el.textContent = n; el.hidden = !n;
+    };
+    setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch('/messages/unread-count', { headers: { Accept: 'application/json' } });
+        if (r.ok) window.setNavUnread((await r.json()).unread);
+      } catch (_) {}
+    }, 15000);
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
