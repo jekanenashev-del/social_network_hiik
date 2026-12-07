@@ -3,6 +3,8 @@ pydantic>=2.6
 sqlalchemy>=2.0
 jinja2>=3.1
 uvicorn>=0.30
+passlib==1.9.6
+bcrypt==5.1.0
 # tests
 pytest>=8
 httpx>=0.27
